@@ -12,6 +12,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" href="apple-touch-icon.png">
 <title>Journal de travail</title>
+<meta name="claude:search" content="Journal de travail pour encoder ses tâches au quotidien, compter les heures par métier et par émission, noter remarques, congés et dysfonctionnements. Vues Journée, Semaine, Recherche, Bilan avec calendrier de charge, sur fond sombre ou clair. Aussi appelé carnet d’heures, feuille de temps ou suivi d’activité.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -190,7 +191,11 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 .pick[aria-pressed="true"]{border-color:var(--c,#F59E0B);background:color-mix(in srgb,var(--c,#F59E0B) 20%,var(--surface));box-shadow:inset 0 0 0 1px var(--c,#F59E0B)}
 .check{display:flex;align-items:center;gap:8px;font-size:.92rem;min-height:40px}
 .check input{width:20px;height:20px;accent-color:var(--accent)}
-.daygroup h3{font-size:.9rem;margin:18px 0 8px;display:flex;justify-content:space-between;text-transform:capitalize;color:var(--muted);font-weight:600}
+.seg.scopes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.seg.scopes .pick{width:100%}
+.daygroup h3 span:first-child{display:inline-block}
+.daygroup h3 span:first-child::first-letter{text-transform:uppercase}
+.daygroup h3{font-size:.9rem;margin:18px 0 8px;display:flex;justify-content:space-between;color:var(--muted);font-weight:600}
 .daygroup .entry+.entry{margin-top:8px}
 
 /* Réglages */
@@ -593,7 +598,7 @@ const S = { incidents:new Map(), absences:new Map(), entries:new Map(), settings
 let view = 'jour';
 let curDate = todayISO();
 let weekStart = mondayOf(todayISO());
-const Q = { text:'', from:'', to:'', cat:'', show:'', source:'', status:'', remark:false, urgent:false, dysf:false, range:'all' };
+const Q = { text:'', from:'', to:'', cat:'', show:'', source:'', status:'', urgent:false, scope:'all', dtype:'', range:'all' };
 let editing = null; // brouillon de la feuille
 let editingFromTimer = false;
 
@@ -1019,21 +1024,49 @@ function showBreakdown(all, total){
 }
 function isoWeekNum(s){ const d = parseISO(s); d.setDate(d.getDate()+3-((d.getDay()+6)%7)); const w1 = new Date(d.getFullYear(),0,4); return 1+Math.round(((d-w1)/864e5-3+((w1.getDay()+6)%7))/7); }
 
+// Résultats : tâches et dysfonctionnements signalés sans tâche, du plus récent au plus ancien
+const SCOPES = [['all','Tout'],['remark','Remarques'],['dysf','Dysfonctionnements'],['task','Tâches']];
+let qMore = false; // filtres des tâches dépliés
+document.addEventListener('toggle', e => { if(e.target && e.target.id==='q-more') qMore = e.target.open; }, true);
+const taskOnlyFilter = () => !!(Q.cat || Q.show || Q.status || Q.source || Q.urgent);
 function searchResults(){
   const words = norm(Q.text).split(/\s+/).filter(Boolean);
-  return allEntries().filter(e => {
-    if(Q.from && e.date < Q.from) return false;
-    if(Q.to && e.date > Q.to) return false;
-    if(Q.cat && e.cat !== Q.cat) return false;
-    if(Q.status && e.status !== Q.status) return false;
-    if(Q.show && (e.show||'none') !== Q.show) return false;
-    if(Q.remark && !e.remark) return false;
-    if(Q.dysf && !e.dysf) return false;
-    if(Q.source && (sourceOf(e.source) ? e.source : 'none') !== Q.source) return false;
-    if(Q.urgent && !isUrgent(e)) return false;
-    if(words.length){ const hay = norm([e.task, e.project, e.remark, catOf(e.cat).name, showOf(e.show)?.name, e.requestedBy].join(' ')); if(!words.every(w => hay.includes(w))) return false; }
-    return true;
-  }).sort((a,b) => byStart(b,a));
+  const ok = hay => !words.length || words.every(w => norm(hay).includes(w));
+  const inDates = d => !(Q.from && d < Q.from) && !(Q.to && d > Q.to);
+  const out = [];
+  allEntries().forEach(e => {
+    if(!inDates(e.date)) return;
+    if(Q.cat && e.cat !== Q.cat) return;
+    if(Q.status && e.status !== Q.status) return;
+    if(Q.show && (e.show||'none') !== Q.show) return;
+    if(Q.source && (sourceOf(e.source) ? e.source : 'none') !== Q.source) return;
+    if(Q.urgent && !isUrgent(e)) return;
+    if(Q.scope==='remark' && !e.remark) return;
+    if(Q.scope==='dysf' && !e.dysf) return;
+    if(Q.dtype && !(e.dysf && (e.dysfType||'autre')===Q.dtype)) return;
+    const dl = e.dysf ? dysfType(e.dysfType).label : '';
+    const hay = Q.scope==='remark' ? e.remark : Q.scope==='dysf' ? [e.remark, dl].join(' ') : [e.task, e.project, e.remark, catOf(e.cat).name, showOf(e.show)?.name, e.requestedBy, dl].join(' ');
+    if(ok(hay)) out.push({kind:'task', date:e.date, time:e.start, e});
+  });
+  if(Q.scope!=='task' && !taskOnlyFilter()) allInc().forEach(i => {
+    if(!inDates(i.date)) return;
+    if(Q.scope==='remark' && !i.text) return;
+    if(Q.dtype && (i.type||'autre') !== Q.dtype) return;
+    const hay = Q.scope==='remark' ? i.text : [i.text, dysfType(i.type).label].join(' ');
+    if(ok(hay)) out.push({kind:'inc', date:i.date, time:i.time||'', i});
+  });
+  return out.sort((a,b) => (b.date+(b.time||'')).localeCompare(a.date+(a.time||'')));
+}
+function searchCSV(res){
+  const q = v => { const x = String(v??''); return /[";\n\r]/.test(x) ? '"'+x.replace(/"/g,'""')+'"' : x; };
+  const head = ['Date','Jour','Heure','Genre','Métier','Émission','Durée (h:mm)','Détail','Dysfonctionnement','Remarque ou description'];
+  const rows = res.slice().reverse().map(x => {
+    const jour = parseISO(x.date).toLocaleDateString('fr',{weekday:'long'});
+    if(x.kind==='inc') return [x.date, jour, x.time, 'Dysfonctionnement sans tâche', '', '', '', '', dysfType(x.i.type).label, x.i.text];
+    const e = x.e, m = dur(e);
+    return [e.date, jour, e.start+'–'+e.end, 'Tâche', catOf(e.cat).name, showOf(e.show)?.name || '', Math.floor(m/60)+':'+pad(m%60), e.task, e.dysf ? dysfType(e.dysfType).label : '', e.remark];
+  });
+  return '\ufeff' + head.join(';') + '\r\n' + rows.map(r => r.map(q).join(';')).join('\r\n');
 }
 function highlighter(){
   const words = Q.text.trim().split(/\s+/).filter(Boolean).map(w => w.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
@@ -1046,37 +1079,50 @@ function setRange(r){
   else if(r==='month'){ const d = new Date(); Q.from = toISO(new Date(d.getFullYear(),d.getMonth(),1)); Q.to = toISO(new Date(d.getFullYear(),d.getMonth()+1,0)); }
   else if(r==='lastmonth'){ const d = new Date(); Q.from = toISO(new Date(d.getFullYear(),d.getMonth()-1,1)); Q.to = toISO(new Date(d.getFullYear(),d.getMonth(),0)); }
   else if(r==='30'){ Q.from = addDays(t,-29); Q.to = t; }
+  else if(r==='year'){ Q.from = t.slice(0,4)+'-01-01'; Q.to = t.slice(0,4)+'-12-31'; }
   else { Q.from = ''; Q.to = ''; }
 }
 function viewRecherche(){
-  const res = searchResults(), total = presence(res), charge = sumMin(res), hl = highlighter();
-  const groups = []; res.forEach(e => { const g = groups[groups.length-1]; if(g && g.d===e.date) g.l.push(e); else groups.push({d:e.date, l:[e]}); });
-  const ranges = [['all','Tout'],['week','Cette semaine'],['month','Ce mois'],['lastmonth','Mois dernier'],['30','30 derniers jours']];
+  const res = searchResults(), hl = highlighter();
+  const tasks = res.filter(x => x.kind==='task').map(x => x.e), incs = res.filter(x => x.kind==='inc');
+  const nDysf = tasks.filter(e => e.dysf).length + incs.length, nRem = tasks.filter(e => e.remark).length + incs.filter(x => x.i.text).length;
+  const charge = sumMin(tasks), total = presence(tasks);
+  const groups = []; res.forEach(x => { const g = groups[groups.length-1]; if(g && g.d===x.date) g.l.push(x); else groups.push({d:x.date, l:[x]}); });
+  const ranges = [['all','Tout'],['week','Cette semaine'],['month','Ce mois'],['lastmonth','Mois dernier'],['30','30 derniers jours'],['year','Cette année']];
+  const ph = {all:'Tâche, émission, remarque, dysfonctionnement…', remark:'Chercher dans les remarques…', dysf:'Chercher dans les dysfonctionnements…', task:'Tâche, émission, demandeur…'}[Q.scope];
+  const filtered = Q.text||Q.from||Q.to||Q.cat||Q.show||Q.source||Q.status||Q.urgent||Q.scope!=='all'||Q.dtype;
+  const incCard = x => `<button class="incrow" data-act="dysfOpen" data-id="${esc(x.i.id)}"><span>⚠</span><span style="flex:1;min-width:0"><span class="when">${x.time ? esc(x.time)+' · ' : ''}Signalé sans tâche</span><b>${hl(dysfType(x.i.type).label)}</b>${x.i.text ? `<span class="t">${hl(x.i.text)}</span>` : ''}</span></button>`;
   return `<div class="stack">
     <section class="card stack">
-      <label class="field search-input"><span class="sr">Rechercher</span><input type="search" id="q-text" data-q="text" value="${esc(Q.text)}" placeholder="Tâche, projet, remarque…" autocomplete="off"></label>
+      <div class="seg scopes">${SCOPES.map(([k,l]) => `<button class="pick" data-act="scope" data-k="${k}" aria-pressed="${Q.scope===k}">${l}</button>`).join('')}</div>
+      <label class="field search-input"><span class="sr">Rechercher</span><input type="search" id="q-text" data-q="text" value="${esc(Q.text)}" placeholder="${ph}" autocomplete="off" enterkeyhint="search"></label>
       <div class="chips">${ranges.map(([k,l]) => `<button class="pick" data-act="range" data-r="${k}" aria-pressed="${Q.range===k}">${l}</button>`).join('')}</div>
       <div class="grid2">
         <label class="field">Du<input type="date" id="q-from" data-q="from" value="${Q.from}"></label>
         <label class="field">Au<input type="date" id="q-to" data-q="to" value="${Q.to}"></label>
       </div>
-      <div class="grid3">
-        <label class="field">Métier<select id="q-cat" data-q="cat"><option value="">Tous</option>${S.settings.cats.map(c => `<option value="${esc(c.id)}" ${Q.cat===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
-        <label class="field">Émission<select id="q-show" data-q="show"><option value="">Toutes</option>${(S.settings.shows||[]).map(c => `<option value="${esc(c.id)}" ${Q.show===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}<option value="none" ${Q.show==='none'?'selected':''}>Sans émission</option></select></label>
-        <label class="field">Statut<select id="q-status" data-q="status"><option value="">Tous</option>${STATUSES.map(s => `<option value="${s.id}" ${Q.status===s.id?'selected':''}>${s.label}</option>`).join('')}</select></label>
-      </div>
-      <label class="field">Origine<select id="q-source" data-q="source"><option value="">Toutes</option>${SOURCES.map(x => `<option value="${x.id}" ${Q.source===x.id?'selected':''}>${x.label}</option>`).join('')}<option value="none" ${Q.source==='none'?'selected':''}>Non précisée</option></select></label>
-      <label class="check"><input type="checkbox" id="q-remark" data-q="remark" ${Q.remark?'checked':''}>Seulement les tâches avec une remarque</label>
-      <label class="check"><input type="checkbox" id="q-dysf" data-q="dysf" ${Q.dysf?'checked':''}>Seulement les tâches avec un dysfonctionnement</label>
-      <label class="check"><input type="checkbox" id="q-urgent" data-q="urgent" ${Q.urgent?'checked':''}>Seulement les demandes urgentes (moins de ${fmt(S.settings.urgentMin)} de prévenance)</label>
+      ${Q.scope!=='task' ? `<label class="field">Type de dysfonctionnement<select id="q-dtype" data-q="dtype"><option value="">Tous</option>${DYSF_TYPES.map(t => `<option value="${t.id}" ${Q.dtype===t.id?'selected':''}>${t.label}</option>`).join('')}</select></label>` : ''}
+      <details id="q-more" ${qMore || taskOnlyFilter() ? 'open' : ''}><summary class="small" style="cursor:pointer;font-weight:600;padding:6px 0">Filtres des tâches${taskOnlyFilter() ? ' (actifs)' : ''}</summary>
+        <div class="stack" style="margin-top:8px">
+          <div class="grid3">
+            <label class="field">Métier<select id="q-cat" data-q="cat"><option value="">Tous</option>${S.settings.cats.map(c => `<option value="${esc(c.id)}" ${Q.cat===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+            <label class="field">Émission<select id="q-show" data-q="show"><option value="">Toutes</option>${(S.settings.shows||[]).map(c => `<option value="${esc(c.id)}" ${Q.show===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}<option value="none" ${Q.show==='none'?'selected':''}>Sans émission</option></select></label>
+            <label class="field">Statut<select id="q-status" data-q="status"><option value="">Tous</option>${STATUSES.map(x => `<option value="${x.id}" ${Q.status===x.id?'selected':''}>${x.label}</option>`).join('')}</select></label>
+          </div>
+          <label class="field">Origine<select id="q-source" data-q="source"><option value="">Toutes</option>${SOURCES.map(x => `<option value="${x.id}" ${Q.source===x.id?'selected':''}>${x.label}</option>`).join('')}<option value="none" ${Q.source==='none'?'selected':''}>Non précisée</option></select></label>
+          <label class="check"><input type="checkbox" id="q-urgent" data-q="urgent" ${Q.urgent?'checked':''}>Seulement les demandes urgentes (moins de ${fmt(S.settings.urgentMin)} de prévenance)</label>
+          ${taskOnlyFilter() && Q.scope!=='task' ? '<p class="small muted" style="margin:0">Ces filtres ne concernent que les tâches : les dysfonctionnements signalés sans tâche sont masqués tant qu’ils sont actifs.</p>' : ''}
+        </div>
+      </details>
     </section>
     <section class="card" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <div style="flex:1"><b class="num" style="font-size:1.3rem">${fmt(charge)}</b> <span class="muted">de tâches sur ${res.length} résultat${res.length>1?'s':''}${charge>total ? `, dont ${fmt(charge-total)} en simultané` : ''}</span></div>
+      <div style="flex:1;min-width:12em"><b class="num" style="font-size:1.3rem">${res.length}</b> <span class="muted">résultat${res.length>1?'s':''}</span>
+        <div class="small muted">${tasks.length} tâche${tasks.length>1?'s':''} (${fmt(charge)}${charge>total ? `, dont ${fmt(charge-total)} en simultané` : ''}) · ${nRem} remarque${nRem>1?'s':''} · <span style="color:${nDysf?'var(--bad)':'inherit'}">${nDysf} dysfonctionnement${nDysf>1?'s':''}</span></div></div>
       ${res.length ? `<button class="btn" data-act="exportSearch">Exporter (CSV)</button>` : ''}
-      ${(Q.text||Q.from||Q.to||Q.cat||Q.show||Q.source||Q.status||Q.remark||Q.urgent||Q.dysf) ? `<button class="btn ghost" data-act="resetSearch">Effacer les filtres</button>` : ''}
+      ${filtered ? `<button class="btn ghost" data-act="resetSearch">Effacer</button>` : ''}
     </section>
-    ${res.length ? groups.map(g => `<div class="daygroup"><h3><span>${esc(dayLong(g.d))}</span><span class="num">${fmt(presence(g.l))}</span></h3>${g.l.sort(byStart).map(e => entryCard(e,{hl})).join('')}</div>`).join('')
-      : `<div class="card empty">${S.entries.size ? 'Aucune tâche ne correspond. Élargissez la période ou retirez un filtre.' : 'Encodez votre première tâche pour pouvoir la retrouver ici.'}</div>`}
+    ${res.length ? groups.map(g => `<div class="daygroup"><h3><span>${esc(dayLong(g.d))}</span><span class="num">${g.l.some(x => x.kind==='task') ? fmt(presence(g.l.filter(x => x.kind==='task').map(x => x.e))) : ''}</span></h3><div class="stack">${g.l.slice().sort((a,b) => (a.time||'').localeCompare(b.time||'')).map(x => x.kind==='inc' ? incCard(x) : entryCard(x.e,{hl})).join('')}</div></div>`).join('')
+      : `<div class="card empty">${S.entries.size || S.incidents.size ? 'Aucun résultat. Élargis la période, change de type ou retire un filtre.' : 'Encode ta première tâche pour pouvoir la retrouver ici.'}</div>`}
   </div>`;
 }
 
@@ -1166,12 +1212,12 @@ function viewBilan(){
         <div class="kpi"><b class="num">${started ? dysPrev : '–'}</b><span>même portion avant</span></div>
         <div class="kpi"><b class="num">${new Set(dys.map(x => x.date)).size}</b><span>jour${new Set(dys.map(x => x.date)).size>1?'s':''} touché${new Set(dys.map(x => x.date)).size>1?'s':''}</span></div>
       </div>
-      ${dys.length ? `<div style="margin-top:12px">${Object.entries(dysByType).sort((a,b) => b[1]-a[1]).map(([k,n]) => `<div class="dtype"><span>${esc(dysfType(k).label)}</span><b class="num">${n}</b><div class="bar"><span style="width:${(n/dys.length*100).toFixed(1)}%"></span></div></div>`).join('')}</div>
+      ${dys.length ? `<div style="margin-top:12px">${Object.entries(dysByType).sort((a,b) => b[1]-a[1]).map(([k,n]) => `<div class="dtype" data-act="searchDysf" data-k="${esc(k)}" role="button" tabindex="0" style="cursor:pointer"><span>${esc(dysfType(k).label)} <span class="muted">›</span></span><b class="num">${n}</b><div class="bar"><span style="width:${(n/dys.length*100).toFixed(1)}%"></span></div></div>`).join('')}</div>
         ${Object.keys(dysMonths).length > 1 ? `<div class="tblwrap" style="margin-top:12px"><table class="tbl"><tbody>${Object.entries(dysMonths).sort((a,b) => b[0].localeCompare(a[0])).map(([k,n]) => `<tr><td>${esc(new Date(+k.slice(0,4), +k.slice(5,7)-1, 1).toLocaleDateString('fr',{month:'long',year:'numeric'}))}</td><td class="r"><b>${n}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
         <div class="dlist">${dys.map(x => `<button class="incrow" data-act="dysfOpen" data-id="${esc(x.id)}"><span>⚠</span><span style="flex:1;min-width:0"><span class="when">${esc(shortDay(x.date))}${x.time ? ' · '+esc(x.time) : ''}${x.entry ? ' · '+esc(catOf(x.entry.cat).name)+(showOf(x.entry.show) ? ' · '+esc(showOf(x.entry.show).name) : '') : ''}</span><b>${esc(dysfType(x.type).label)}</b>${x.text ? `<span class="t">${esc(x.text)}</span>` : ''}</span></button>`).join('')}</div>
         <div class="actions"><button class="btn" data-act="exportDysf">Exporter (CSV)</button></div>`
       : '<p class="small muted" style="margin:8px 0 0">Aucun dysfonctionnement noté sur cette période.</p>'}
-      <p class="note">Remarques cochées « Dysfonctionnement » dans une tâche, et signalements faits depuis la vue Journée sans tâche.</p>
+      <p class="note">Remarques cochées « Dysfonctionnement » dans une tâche, et signalements faits depuis la vue Journée sans tâche. Touche un type pour le retrouver dans la Recherche.</p>
     </section>`;
   const kinds = [['semaine','Semaine'],['mois','Mois'],['trimestre','Trimestre'],['annee','Année']];
   return `<div class="stack">
@@ -1882,8 +1928,10 @@ const ACT = {
   staleDrop: async () => { if(!(await askConfirm('Abandonner le chrono sans rien encoder ?', 'Abandonner'))) return; closeStale(); S.settings.timer = null; putSettings(); },
   cancelTimer: async () => { if(!(await askConfirm('Abandonner le chrono sans rien encoder ?', 'Abandonner'))) return; S.settings.timer = null; putSettings(); },
   range: b => { setRange(b.dataset.r); render(); },
-  resetSearch: () => { Object.assign(Q, {text:'', from:'', to:'', cat:'', show:'', source:'', status:'', remark:false, urgent:false, dysf:false, range:'all'}); render(); },
-  exportSearch: () => saveFile('recherche-'+todayISO()+'.csv', toCSV(searchResults()), 'text/csv'),
+  resetSearch: () => { Object.assign(Q, {text:'', from:'', to:'', cat:'', show:'', source:'', status:'', urgent:false, scope:'all', dtype:'', range:'all'}); render(); },
+  scope: b => { Q.scope = b.dataset.k; if(Q.scope==='task') Q.dtype = ''; render(); },
+  searchDysf: b => { const [f,t] = bilRange(); Object.assign(Q, {text:'', from:f, to:t, cat:'', show:'', source:'', status:'', urgent:false, scope:'dysf', dtype:b.dataset.k||'', range:'custom'}); location.hash = 'recherche'; window.scrollTo(0,0); },
+  exportSearch: () => saveFile('recherche-'+todayISO()+'.csv', searchCSV(searchResults()), 'text/csv'),
   exportWeek: () => exportRange(weekStart, addDays(weekStart,6), 'semaine-'+weekStart+'.csv'),
   exportMonth: b => exportRange(b.dataset.from, b.dataset.to, 'mois-'+b.dataset.from.slice(0,7)+'.csv'),
   exportAll: () => { if(!S.entries.size){ toast('Rien à exporter pour l’instant.'); return; } saveFile('journal-complet-'+todayISO()+'.csv', toCSV(allEntries()), 'text/csv'); },
