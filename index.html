@@ -268,7 +268,17 @@ input[type=time]::-webkit-date-and-time-value,input[type=date]::-webkit-date-and
 .seg .pick{flex:1;justify-content:center;padding:6px 4px;font-size:.82rem;min-height:36px}
 .note{font-size:.8rem;color:var(--muted);margin:8px 0 0}
 .chip.flag{--c:var(--accent)}
-#absdlg{z-index:30} #incdlg{z-index:30}
+#absdlg{z-index:30} #incdlg{z-index:30} #evdlg{z-index:30}
+.entry.ev{--c:var(--accent);border-style:dashed;background:color-mix(in srgb,var(--accent) 7%,var(--surface))}
+.entry.ev .e-dur{color:var(--muted);font-weight:500;font-size:.8rem;text-align:right}
+.chip.ev{--c:var(--accent)}
+.ribbon .blk.ev{background:repeating-linear-gradient(135deg,var(--accent) 0 3px,transparent 3px 7px);box-shadow:inset 0 0 0 1.5px var(--accent)}
+.evbtn{color:var(--accent);border-style:dashed}
+.orgt th,.orgt td{font-size:.8rem}
+.orgt td:first-child{font-size:.84rem}
+.orgt td.r b{font-size:.84rem}
+.orgsub{margin:14px 0 4px;font-size:.92rem;font-weight:650}
+.cardnote{font-size:.78rem;color:var(--muted);margin:-4px 0 8px;line-height:1.4}
 .dysfbox{border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--surface2)}
 .dysfbox.on{border-color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,var(--surface))}
 .dysfbox .check{min-height:36px;font-weight:600;color:var(--ink)}
@@ -457,6 +467,29 @@ nav.tabs a[aria-current="page"]{color:var(--accent);background:var(--accent-soft
     </div>
   </div>
 </div>
+<div class="sheet" id="evdlg" aria-hidden="true">
+  <div class="backdrop" data-act="evClose"></div>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="ev-title">
+    <div class="grab"></div>
+    <h2 id="ev-title">Activité hors travail</h2>
+    <p class="small muted" style="margin:-4px 0 10px">Visible dans la journée et la ligne du temps, jamais comptée dans les heures de travail.</p>
+    <div class="stack">
+      <label class="field">Activité<input type="text" id="ev-name" placeholder="Ex. : repas de Noël offert par la direction" autocomplete="off" maxlength="80"></label>
+      <div class="grid3">
+        <label class="field">Date<input type="date" id="ev-date"></label>
+        <label class="field">Début<input type="time" id="ev-start"></label>
+        <label class="field">Fin<input type="time" id="ev-end"></label>
+      </div>
+      <label class="field">Remarque<textarea id="ev-remark" placeholder="Facultatif"></textarea></label>
+      <div id="ev-err" class="warnbox"></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary" data-act="evSave">Enregistrer</button>
+      <button class="btn ghost" data-act="evClose">Annuler</button>
+    </div>
+    <div class="actions" id="ev-extra"><button class="btn danger" data-act="evDelete">Supprimer</button></div>
+  </div>
+</div>
 <div class="sheet" id="incdlg" aria-hidden="true">
   <div class="backdrop" data-act="incClose"></div>
   <div class="panel" role="dialog" aria-modal="true" aria-labelledby="in-title">
@@ -594,7 +627,7 @@ function migrateEntry(e){
 }
 
 /* ---------- État ---------- */
-const S = { incidents:new Map(), absences:new Map(), entries:new Map(), settings:clone(DEFAULT_SETTINGS), mode:'loading', col:null };
+const S = { events:new Map(), incidents:new Map(), absences:new Map(), entries:new Map(), settings:clone(DEFAULT_SETTINGS), mode:'loading', col:null };
 let view = 'jour';
 let curDate = todayISO();
 let weekStart = mondayOf(todayISO());
@@ -630,6 +663,13 @@ const ABS_TYPES = [
 const absType = id => ABS_TYPES.find(x => x.id===id) || ABS_TYPES[3];
 const allAbs = () => [...(S.absences||new Map()).values()];
 const absOn = d => allAbs().filter(a => a.date===d);
+const byName = (a,b) => String(a.name).localeCompare(String(b.name),'fr',{sensitivity:'base'});
+const catsSorted = () => S.settings.cats.slice().sort(byName);
+const showsSorted = () => (S.settings.shows||[]).slice().sort(byName);
+// Activités hors travail : affichées, jamais comptées dans les heures
+const allEv = () => [...(S.events||new Map()).values()];
+const eventsOn = d => allEv().filter(v => v.date===d).sort((a,b) => (a.start||'').localeCompare(b.start||''));
+const evDur = v => { const a = tmin(v.start), b = tmin(v.end); if(a==null||b==null) return 0; let d = b-a; if(d<=0) d += 1440; return d; };
 const DYSF_TYPES = [
   {id:'impossible', label:'Travail prévu impossible'},
   {id:'manquant', label:'Élément manquant'},
@@ -740,7 +780,7 @@ function setSync(kind){
 function loadLocal(){
   try{
     const raw = localStorage.getItem(LS);
-    if(raw){ const o = JSON.parse(raw); S.settings = {...clone(DEFAULT_SETTINGS), ...(o.settings||{})}; (o.entries||[]).forEach(e => S.entries.set(e.id,e)); (o.absences||[]).forEach(a => S.absences.set(a.id,a)); (o.incidents||[]).forEach(a => S.incidents.set(a.id,a)); }
+    if(raw){ const o = JSON.parse(raw); S.settings = {...clone(DEFAULT_SETTINGS), ...(o.settings||{})}; (o.entries||[]).forEach(e => S.entries.set(e.id,e)); (o.absences||[]).forEach(a => S.absences.set(a.id,a)); (o.incidents||[]).forEach(a => S.incidents.set(a.id,a)); (o.events||[]).forEach(a => S.events.set(a.id,a)); }
     S.mode = 'local'; setSync('local');
     if(!Array.isArray(S.settings.shows)) S.settings.shows = clone(DEFAULT_SETTINGS.shows);
     let changed = migrateSettings(S.settings);
@@ -751,12 +791,22 @@ function loadLocal(){
 }
 function saveLocal(){
   if(S.mode!=='local') return;
-  try{ localStorage.setItem(LS, JSON.stringify({settings:S.settings, entries:allEntries(), absences:allAbs(), incidents:allInc()})); }
+  try{ localStorage.setItem(LS, JSON.stringify({settings:S.settings, entries:allEntries(), absences:allAbs(), incidents:allInc(), events:allEv()})); }
   catch(e){ toast('Stockage local plein ou indisponible.'); }
 }
 function putEntry(e){
   S.entries.set(e.id, e); render(); refreshLists();
   if(S.mode==='db'){ const {id, ...body} = e; return enqueue(id, () => S.col.doc(id).set(body)); }
+  saveLocal(); return Promise.resolve();
+}
+function putEv(a){
+  S.events.set(a.id, a); render();
+  if(S.mode==='db'){ const {id, ...body} = a; return enqueue(id, () => S.col.doc(id).set({...body, kind:'event'})); }
+  saveLocal(); return Promise.resolve();
+}
+function removeEv(id){
+  S.events.delete(id); render();
+  if(S.mode==='db') return enqueue(id, () => S.col.doc(id).delete());
   saveLocal(); return Promise.resolve();
 }
 function putInc(a){
@@ -805,9 +855,9 @@ async function boot(){
       S.col.onSnapshot(snap => {
         if(!snap.metadata.fromCache){ clearTimeout(slow); setSync('db'); }
         const m = new Map(); let st = null;
-        const ab = new Map(), inc = new Map();
-        snap.docs.forEach(d => { const v = d.data(); if(!v) return; if(d.id==='settings') st = v; else if(v.kind==='absence') ab.set(d.id, {...clone(v), id:d.id}); else if(v.kind==='incident') inc.set(d.id, {...clone(v), id:d.id}); else if(v.date) m.set(d.id, {...clone(v), id:d.id}); });
-        S.entries = m; S.absences = ab; S.incidents = inc;
+        const ab = new Map(), inc = new Map(), ev = new Map();
+        snap.docs.forEach(d => { const v = d.data(); if(!v) return; if(d.id==='settings') st = v; else if(v.kind==='absence') ab.set(d.id, {...clone(v), id:d.id}); else if(v.kind==='incident') inc.set(d.id, {...clone(v), id:d.id}); else if(v.kind==='event') ev.set(d.id, {...clone(v), id:d.id}); else if(v.date) m.set(d.id, {...clone(v), id:d.id}); });
+        S.entries = m; S.absences = ab; S.incidents = inc; S.events = ev;
         S.settings = {...clone(DEFAULT_SETTINGS), ...(st?clone(st):{})};
         if(!Array.isArray(S.settings.shows)) S.settings.shows = clone(DEFAULT_SETTINGS.shows);
         if(st && migrateSettings(S.settings)) enqueue('settings', () => S.col.doc('settings').set(clone(S.settings)));
@@ -865,9 +915,9 @@ function entryCard(e, opts={}){
   </article>`;
 }
 
-function ribbon(list, date){
+function ribbon(list, date, evs=[]){
   let lo = 7*60, hi = 19*60;
-  list.forEach(e => { const s = tmin(e.start), en = tmin(e.end); if(s!=null) lo = Math.min(lo, s); if(en!=null){ hi = Math.max(hi, en<=s ? 1440 : en); } });
+  list.concat(evs).forEach(e => { const s = tmin(e.start), en = tmin(e.end); if(s!=null) lo = Math.min(lo, s); if(en!=null){ hi = Math.max(hi, en<=s ? 1440 : en); } });
   lo = Math.floor(lo/60)*60; hi = Math.min(1440, Math.ceil(hi/60)*60);
   const span = hi-lo, pos = m => ((m-lo)/span*100).toFixed(2)+'%';
   let ticks = '', labels = '';
@@ -878,15 +928,19 @@ function ribbon(list, date){
     let lane = lanes.findIndex(x => x <= s); if(lane<0){ lane = lanes.length; lanes.push(en); } else lanes[lane] = en;
     const sh = showOf(e.show);
     return `<div class="blk" style="--c:${esc(c.color)};top:${4+lane*22}px;left:${pos(s)};width:calc(${pos(en)} - ${pos(s)})" title="${esc(e.start+'–'+e.end+' '+c.name+(sh?' · '+sh.name:''))}"></div>`; }).join('');
+  const evLane = lanes.length;
+  const evBlocks = evs.map(v => { const s = tmin(v.start); let en = tmin(v.end); if(s==null||en==null) return ''; if(en<=s) en = 1440;
+    return `<div class="blk ev" style="top:${4+evLane*22}px;left:${pos(s)};width:calc(${pos(en)} - ${pos(s)})" title="${esc(v.start+'–'+v.end+' '+v.title+' (non compté)')}"></div>`; }).join('');
+  const nl = Math.max(1, lanes.length + (evs.length ? 1 : 0));
   let now = '';
   if(date===todayISO()){ const n = new Date(); const m = n.getHours()*60+n.getMinutes(); if(m>=lo && m<=hi) now = `<div class="now" style="left:${pos(m)}" title="Maintenant"></div>`; }
-  return `<div class="ribbon" style="height:${8+Math.max(1,lanes.length)*22-4}px" aria-label="Répartition horaire de la journée${lanes.length>1 ? ', les lignes superposées sont des tâches simultanées' : ''}">${ticks}${blocks}${now}</div><div class="ticks num" aria-hidden="true">${labels}</div>`;
+  return `<div class="ribbon" style="height:${8+nl*22-4}px" aria-label="Répartition horaire de la journée${lanes.length>1 ? ', les lignes superposées sont des tâches simultanées' : ''}${evs.length ? ', la ligne hachurée est une activité hors travail' : ''}">${ticks}${blocks}${evBlocks}${now}</div><div class="ticks num" aria-hidden="true">${labels}</div>`;
 }
 
 function viewJour(){
   const list = entriesOn(curDate), total = presence(list), charge = sumMin(list), sim = simultMin(list);
   const hors = list.filter(e => e.source==='direct'), urg = list.filter(isUrgent);
-  const absL = absReal(curDate), st = dayStatus(curDate), dispo = dispoOf(curDate);
+  const absL = absReal(curDate), st = dayStatus(curDate), dispo = dispoOf(curDate), evL = eventsOn(curDate);
   const favs = (S.settings.favs||[]).filter(f => S.settings.cats.some(c => c.id===f.cat));
   const canDispo = workValue(curDate) > 0 && curDate <= todayISO();
   const stColor = {trav:'var(--accent)', demi:'var(--accent)', fer:'var(--warn)', abs:'var(--ok)', we:'var(--muted)'}[st.k];
@@ -907,7 +961,7 @@ function viewJour(){
     <section class="card hero">
       <div class="total"><span class="big num">${fmt(total)}</span><span class="muted">travaillées</span></div>
       ${bal}
-      ${list.length ? ribbon(list, curDate) : ''}
+      ${list.length || evL.length ? ribbon(list, curDate, evL) : ''}
       ${list.length ? `<div class="trio">
         <div><b class="num">${fmtC(charge)}</b>charge (somme des tâches)</div>
         <div><b class="num" style="color:${sim?'var(--accent)':'inherit'}">${fmtC(sim)}</b>en simultané</div>
@@ -918,10 +972,11 @@ function viewJour(){
     ${timerHtml}
     ${allInc().filter(i => i.date===curDate).sort((a,b) => (a.time||'').localeCompare(b.time||'')).map(incRow).join('')}
     <div class="grid2 duo"><button class="btn ghost" data-act="absNew">Congé ou absence</button><button class="btn ghost warnline" data-act="incNew">⚠ Dysfonc&shy;tionnement</button></div>
+    <button class="btn ghost block evbtn" data-act="evNew">◆ Activité hors travail (non comptée)</button>
     ${favs.length ? `<div class="favs"><span class="small muted">Favoris : touche pour encoder</span><div class="chips">${favs.map(f => { const c = catOf(f.cat), sh = showOf(f.show); return `<button class="pick" style="--c:${esc((sh||c).color)}" data-act="favUse" data-id="${esc(f.id)}"><span class="dot"></span>${esc(c.name)}${sh ? ' · '+esc(sh.name) : ''}${f.task ? ' · '+esc(f.task) : ''}</button>`; }).join('')}</div></div>` : ''}
-    ${list.length ? list.map(e => entryCard(e)).join('') : dispo ?
+    ${list.length ? list.map(e => ({t:e.start, h:entryCard(e)})).concat(evL.map(v => ({t:v.start||'', h:evCard(v)}))).sort((a,b) => a.t.localeCompare(b.t)).map(x => x.h).join('') : evL.map(v => evCard(v)).join('') + (dispo ?
       `<div class="card empty"><b style="color:var(--ink)">Disponible, aucun travail demandé.</b><br><span class="small">Ce jour compte comme jour de travail sans tâche.</span><br><button class="btn primary" style="margin-top:12px" data-act="new">Encoder une tâche</button><br><button class="link" data-act="dispoOff" data-id="${esc(dispo.id)}">Retirer « disponible »</button></div>` :
-      `<div class="card empty">Rien d’encodé pour ce jour.<br><button class="btn primary" style="margin-top:12px" data-act="new">Encoder une tâche</button>${canDispo ? `<br><button class="btn" style="margin-top:10px" data-act="dispoOn">Disponible, rien demandé</button>` : ''}${entriesOn(addDays(curDate,-1)).length ? `<br><button class="link" data-act="copyPrev">Reprendre les tâches de la veille</button>` : ''}</div>`}
+      `<div class="card empty">Rien d’encodé pour ce jour.<br><button class="btn primary" style="margin-top:12px" data-act="new">Encoder une tâche</button>${canDispo ? `<br><button class="btn" style="margin-top:10px" data-act="dispoOn">Disponible, rien demandé</button>` : ''}${entriesOn(addDays(curDate,-1)).length ? `<br><button class="link" data-act="copyPrev">Reprendre les tâches de la veille</button>` : ''}</div>`)}
   </div>`;
 }
 
@@ -936,7 +991,7 @@ function viewSemaine(){
     const segs = Object.entries(byCat).map(([c,m]) => `<span style="--c:${esc(catOf(c).color)};width:${(m/maxDay*100).toFixed(2)}%" title="${esc(catOf(c).name)} : ${fmt(m)}"></span>`).join('');
     const tgt = '';
     return `<div class="wrow ${x.d===todayISO()?'today':''} ${x.work?'':'off'}" data-act="gotoDay" data-date="${x.d}" role="button" tabindex="0">
-      <div class="wl">${esc(dayShort(x.d))}${isWeekHoliday(x.d) ? ' ★' : ''}${absReal(x.d).length ? ' 🌴' : ''}${isDispo(x.d) ? ' ○' : ''}</div><div class="wbar">${segs}${tgt}</div><div class="wt num">${x.t ? fmtC(x.t) : '–'}${x.c>x.t ? `<div class="small" style="color:var(--accent);font-weight:600">⇄ ${fmtC(x.c-x.t)}</div>` : ''}</div></div>`;
+      <div class="wl">${esc(dayShort(x.d))}${isWeekHoliday(x.d) ? ' ★' : ''}${absReal(x.d).length ? ' 🌴' : ''}${isDispo(x.d) ? ' ○' : ''}${eventsOn(x.d).length ? ' ◆' : ''}</div><div class="wbar">${segs}${tgt}</div><div class="wt num">${x.t ? fmtC(x.t) : '–'}${x.c>x.t ? `<div class="small" style="color:var(--accent);font-weight:600">⇄ ${fmtC(x.c-x.t)}</div>` : ''}</div></div>`;
   }).join('');
   const all = data.flatMap(x => x.l);
   const charge = sumMin(all), sim = simultMin(all);
@@ -970,11 +1025,11 @@ function viewSemaine(){
         <div class="kpi"><b class="num">${wc.work ? fmtC(wc.workMin/wc.work) : '–'}</b><span>moyenne par jour</span></div>
       </div>
       <div style="margin-top:12px">${rows}</div>
-      <p class="small muted" style="margin:6px 0 0">Heures de présence : les tâches simultanées ne comptent qu’une fois. Les barres montrent la charge réelle, le chiffre ⇄ le temps passé en simultané. ★ jour férié, 🌴 congé, ○ disponible sans travail demandé. Un jour de semaine compte comme jour de travail même sans heure encodée.</p>
+      <p class="small muted" style="margin:6px 0 0">Heures de présence : les tâches simultanées ne comptent qu’une fois. Les barres montrent la charge réelle, le chiffre ⇄ le temps passé en simultané. ★ jour férié, 🌴 congé, ○ disponible sans travail demandé, ◆ activité hors travail. Un jour de semaine compte comme jour de travail même sans heure encodée.</p>
     </section>
     ${orgSection(all, charge, sim, 'cette semaine')}
-    <section class="card"><h2>Par métier</h2>${breakdown(e => e.cat, k => catOf(k).name, k => catOf(k).color)}</section>
-    <section class="card"><h2>Par émission</h2>${showBreakdown(all, charge)}<p class="small muted" style="margin:8px 0 0">Chaque barre est découpée selon les métiers (couleurs ci-dessus).</p></section>
+    <section class="card"><h2>Par métier</h2><p class="cardnote">Total des heures de chaque métier sur cette semaine (lundi à dimanche), pas une moyenne. Le % est sa part du temps de tâches de la semaine.</p>${breakdown(e => e.cat, k => catOf(k).name, k => catOf(k).color)}</section>
+    <section class="card"><h2>Par émission</h2><p class="cardnote">Total des heures de chaque émission sur cette semaine, pas une moyenne. La barre est découpée par métier (mêmes couleurs que ci-dessus).</p>${showBreakdown(all, charge)}</section>
     ${remarks.length ? `<section class="card"><h2>Remarques de la semaine (${remarks.length})</h2><div class="stack">${remarks.map(e => entryCard(e,{showDate:true})).join('')}</div></section>` : ''}
     <section class="card">
       <h2 style="text-transform:capitalize">${esc(monthName)}</h2>
@@ -998,19 +1053,27 @@ function orgSection(all, charge, sim, label){
   const pc = l => charge ? Math.round(sumMin(l)/charge*100) : 0;
   const byWho = {}; hors.forEach(e => { const k = e.requestedBy || 'Non précisé'; (byWho[k] = byWho[k] || {n:0, m:0}); byWho[k].n++; byWho[k].m += dur(e); });
   const withLead = all.filter(e => leadMin(e)!=null), urg = all.filter(isUrgent), short = withLead.filter(e => { const m = leadMin(e); return m >= S.settings.urgentMin && m < 1440; });
-  const line = (l, v) => `<div class="org-line"><span>${l}</span><b class="num">${v}</b></div>`;
+  const row = (l, list, color) => `<tr><td${color ? ` style="color:${color}"` : ''}>${l}</td><td class="r">${list.length}</td><td class="r"><b>${fmtC(sumMin(list))}</b></td><td class="r">${pc(list)} %</td></tr>`;
+  const kv = (l, v, color) => `<tr><td${color ? ` style="color:${color}"` : ''}>${l}</td><td class="r"><b>${v}</b></td></tr>`;
   return `<section class="card"><h2>Organisation ${label}</h2>
-    ${line('Via le planning', `${fmt(sumMin(plan))} · ${pc(plan)} %`)}
-    ${line('<span style="color:var(--warn)">Demandes hors planning</span>', `${hors.length} · ${fmt(sumMin(hors))} · ${pc(hors)} %`)}
-    ${line('Mon initiative', `${fmt(sumMin(ini))} · ${pc(ini)} %`)}
-    ${nd.length ? line('<span class="muted">Origine non précisée</span>', `${nd.length} tâche${nd.length>1?'s':''}`) : ''}
-    ${line('<span style="color:var(--accent)">Temps en simultané</span>', fmt(sim))}
-    ${line('<span style="color:var(--bad)">Prévenu moins de '+fmt(S.settings.urgentMin)+' avant</span>', `${urg.length} tâche${urg.length>1?'s':''}`)}
-    ${line('Prévenu le jour même (au-delà de ce seuil)', `${short.length}`)}
-    ${withLead.length < all.length ? `<p class="small muted" style="margin:6px 0 0">Délai connu pour ${withLead.length} tâche${withLead.length>1?'s':''} sur ${all.length}. Plus tu notes l’heure de la demande, plus ces chiffres sont solides.</p>` : ''}
-    ${Object.keys(byWho).length ? `<h2 style="margin-top:14px">Demandes directes par demandeur</h2>${Object.entries(byWho).sort((a,b) => b[1].m-a[1].m).map(([k,v]) => line(esc(k), `${v.n} · ${fmt(v.m)}`)).join('')}` : ''}
+    <p class="cardnote">D’où venaient les tâches de la semaine. <b>Part</b> : part du temps de tâches de la semaine.</p>
+    <div class="tblwrap"><table class="tbl orgt"><thead><tr><th>Origine</th><th class="r">Tâches</th><th class="r">Heures</th><th class="r">Part</th></tr></thead><tbody>
+      ${row('Via le planning', plan)}
+      ${row('Hors planning', hors, 'var(--warn)')}
+      ${row('Mon initiative', ini)}
+      ${nd.length ? row('Non précisée', nd, 'var(--muted)') : ''}
+    </tbody></table></div>
+    <div class="orgsub">Pression</div>
+    <div class="tblwrap"><table class="tbl orgt"><tbody>
+      ${kv('Temps passé en simultané', fmtC(sim), 'var(--accent)')}
+      ${kv('Prévenu moins de '+fmtC(S.settings.urgentMin)+' avant', urg.length, 'var(--bad)')}
+      ${kv('Prévenu le jour même', short.length)}
+    </tbody></table></div>
+    ${withLead.length < all.length ? `<p class="note">Délai connu pour ${withLead.length} tâche${withLead.length>1?'s':''} sur ${all.length}. Plus tu notes l’heure de la demande, plus ces chiffres sont solides.</p>` : ''}
+    ${Object.keys(byWho).length ? `<div class="orgsub">Demandes hors planning par demandeur</div><div class="tblwrap"><table class="tbl orgt"><thead><tr><th>Demandeur</th><th class="r">Demandes</th><th class="r">Heures</th></tr></thead><tbody>${Object.entries(byWho).sort((a,b) => b[1].m-a[1].m).map(([k,v]) => `<tr><td>${esc(k)}</td><td class="r">${v.n}</td><td class="r"><b>${fmtC(v.m)}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
   </section>`;
 }
+
 function showBreakdown(all, total){
   if(!all.length) return '<p class="muted small">Aucune donnée cette semaine.</p>';
   const agg = {}; all.forEach(e => { const k = e.show || ''; (agg[k] = agg[k] || {t:0, by:{}}); const m = dur(e); agg[k].t += m; agg[k].by[e.cat] = (agg[k].by[e.cat]||0) + m; });
@@ -1018,8 +1081,8 @@ function showBreakdown(all, total){
   return Object.entries(agg).sort((a,b) => b[1].t - a[1].t).map(([k,a]) => {
     const sh = showOf(k), name = sh ? sh.name : 'Sans émission';
     const segs = Object.entries(a.by).map(([c,m]) => `<span style="--c:${esc(catOf(c).color)};width:${(m/max*100).toFixed(2)}%" title="${esc(catOf(c).name)} : ${fmt(m)}"></span>`).join('');
-    const detail = Object.entries(a.by).sort((x,y) => y[1]-x[1]).map(([c,m]) => esc(catOf(c).name)+' '+fmt(m)).join(', ');
-    return `<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:10px"><span><span class="chip" style="--c:${esc(sh ? sh.color : '#94A3B8')}"><span class="dot"></span>${esc(name)}</span></span><b class="num">${fmt(a.t)} <span class="muted small">${Math.round(a.t/total*100)} %</span></b></div><div class="wbar" style="margin-top:6px;height:12px">${segs}</div><div class="small muted" style="margin-top:4px">${detail}</div></div>`;
+    const detail = Object.entries(a.by).sort((x,y) => y[1]-x[1]).map(([c,m]) => esc(catOf(c).name)+' '+fmtC(m)).join(', ');
+    return `<div style="padding:8px 0"><div style="display:flex;justify-content:space-between;gap:10px"><span><span class="chip" style="--c:${esc(sh ? sh.color : '#94A3B8')}"><span class="dot"></span>${esc(name)}</span></span><b class="num" style="font-size:.85rem;white-space:nowrap">${fmtC(a.t)} <span class="muted small">${Math.round(a.t/total*100)} %</span></b></div><div class="wbar" style="margin-top:6px;height:12px">${segs}</div><div class="small muted" style="margin-top:4px">${detail}</div></div>`;
   }).join('');
 }
 function isoWeekNum(s){ const d = parseISO(s); d.setDate(d.getDate()+3-((d.getDay()+6)%7)); const w1 = new Date(d.getFullYear(),0,4); return 1+Math.round(((d-w1)/864e5-3+((w1.getDay()+6)%7))/7); }
@@ -1055,6 +1118,11 @@ function searchResults(){
     const hay = Q.scope==='remark' ? i.text : [i.text, dysfType(i.type).label].join(' ');
     if(ok(hay)) out.push({kind:'inc', date:i.date, time:i.time||'', i});
   });
+  if((Q.scope==='all' || Q.scope==='remark') && !taskOnlyFilter() && !Q.dtype) allEv().forEach(v => {
+    if(!inDates(v.date)) return;
+    if(Q.scope==='remark' && !v.remark) return;
+    if(ok(Q.scope==='remark' ? v.remark : [v.title, v.remark, 'activité hors travail'].join(' '))) out.push({kind:'ev', date:v.date, time:v.start||'', v});
+  });
   return out.sort((a,b) => (b.date+(b.time||'')).localeCompare(a.date+(a.time||'')));
 }
 function searchCSV(res){
@@ -1062,6 +1130,7 @@ function searchCSV(res){
   const head = ['Date','Jour','Heure','Genre','Métier','Émission','Durée (h:mm)','Détail','Dysfonctionnement','Remarque ou description'];
   const rows = res.slice().reverse().map(x => {
     const jour = parseISO(x.date).toLocaleDateString('fr',{weekday:'long'});
+    if(x.kind==='ev') return [x.date, jour, (x.v.start||'')+'–'+(x.v.end||''), 'Activité hors travail (non comptée)', '', '', '', x.v.title, '', x.v.remark];
     if(x.kind==='inc') return [x.date, jour, x.time, 'Dysfonctionnement sans tâche', '', '', '', '', dysfType(x.i.type).label, x.i.text];
     const e = x.e, m = dur(e);
     return [e.date, jour, e.start+'–'+e.end, 'Tâche', catOf(e.cat).name, showOf(e.show)?.name || '', Math.floor(m/60)+':'+pad(m%60), e.task, e.dysf ? dysfType(e.dysfType).label : '', e.remark];
@@ -1105,8 +1174,8 @@ function viewRecherche(){
       <details id="q-more" ${qMore || taskOnlyFilter() ? 'open' : ''}><summary class="small" style="cursor:pointer;font-weight:600;padding:6px 0">Filtres des tâches${taskOnlyFilter() ? ' (actifs)' : ''}</summary>
         <div class="stack" style="margin-top:8px">
           <div class="grid3">
-            <label class="field">Métier<select id="q-cat" data-q="cat"><option value="">Tous</option>${S.settings.cats.map(c => `<option value="${esc(c.id)}" ${Q.cat===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
-            <label class="field">Émission<select id="q-show" data-q="show"><option value="">Toutes</option>${(S.settings.shows||[]).map(c => `<option value="${esc(c.id)}" ${Q.show===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}<option value="none" ${Q.show==='none'?'selected':''}>Sans émission</option></select></label>
+            <label class="field">Métier<select id="q-cat" data-q="cat"><option value="">Tous</option>${catsSorted().map(c => `<option value="${esc(c.id)}" ${Q.cat===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}</select></label>
+            <label class="field">Émission<select id="q-show" data-q="show"><option value="">Toutes</option>${showsSorted().map(c => `<option value="${esc(c.id)}" ${Q.show===c.id?'selected':''}>${esc(c.name)}</option>`).join('')}<option value="none" ${Q.show==='none'?'selected':''}>Sans émission</option></select></label>
             <label class="field">Statut<select id="q-status" data-q="status"><option value="">Tous</option>${STATUSES.map(x => `<option value="${x.id}" ${Q.status===x.id?'selected':''}>${x.label}</option>`).join('')}</select></label>
           </div>
           <label class="field">Origine<select id="q-source" data-q="source"><option value="">Toutes</option>${SOURCES.map(x => `<option value="${x.id}" ${Q.source===x.id?'selected':''}>${x.label}</option>`).join('')}<option value="none" ${Q.source==='none'?'selected':''}>Non précisée</option></select></label>
@@ -1121,7 +1190,7 @@ function viewRecherche(){
       ${res.length ? `<button class="btn" data-act="exportSearch">Exporter (CSV)</button>` : ''}
       ${filtered ? `<button class="btn ghost" data-act="resetSearch">Effacer</button>` : ''}
     </section>
-    ${res.length ? groups.map(g => `<div class="daygroup"><h3><span>${esc(dayLong(g.d))}</span><span class="num">${g.l.some(x => x.kind==='task') ? fmt(presence(g.l.filter(x => x.kind==='task').map(x => x.e))) : ''}</span></h3><div class="stack">${g.l.slice().sort((a,b) => (a.time||'').localeCompare(b.time||'')).map(x => x.kind==='inc' ? incCard(x) : entryCard(x.e,{hl})).join('')}</div></div>`).join('')
+    ${res.length ? groups.map(g => `<div class="daygroup"><h3><span>${esc(dayLong(g.d))}</span><span class="num">${g.l.some(x => x.kind==='task') ? fmt(presence(g.l.filter(x => x.kind==='task').map(x => x.e))) : ''}</span></h3><div class="stack">${g.l.slice().sort((a,b) => (a.time||'').localeCompare(b.time||'')).map(x => x.kind==='inc' ? incCard(x) : x.kind==='ev' ? evCard(x.v, hl) : entryCard(x.e,{hl})).join('')}</div></div>`).join('')
       : `<div class="card empty">${S.entries.size || S.incidents.size ? 'Aucun résultat. Élargis la période, change de type ou retire un filtre.' : 'Encode ta première tâche pour pouvoir la retrouver ici.'}</div>`}
   </div>`;
 }
@@ -1157,7 +1226,7 @@ function calMonth(y, mo, td){
     const miss = work && past && !l.length && !absReal(d).length && !dispoOf(d) && workValue(d) > 0;
     const cls = ['d', !work && !l.length ? 'off' : '', isWeekHoliday(d) ? 'hol' : '', abs ? 'abs' : '', miss ? 'miss' : '', d===td ? 'today' : '', d > td ? 'fut' : '', pct >= 70 ? 'dark' : ''].filter(Boolean).join(' ');
     const bg = pct ? `color-mix(in srgb,#F59E0B ${pct}%,var(--surface2))` : 'var(--surface2)';
-    const mk = dysfOn(d).length ? '⚠' : isDispo(d) ? '○' : '';
+    const mk = dysfOn(d).length ? '⚠' : eventsOn(d).length ? '◆' : isDispo(d) ? '○' : '';
     const tip = `${dayLong(d)} : ${m ? fmt(m) : 'aucune heure'}${isWeekHoliday(d) ? ' · férié' : ''}${abs ? ' · '+absType(absReal(d)[0].type).label : ''}${isDispo(d) ? ' · disponible' : ''}${miss ? ' · non encodé' : ''}`;
     h += `<button class="${cls}" style="--lv:${bg}" data-act="gotoDay" data-date="${d}" title="${esc(tip)}" aria-label="${esc(tip)}">${+d.slice(8)}${m ? `<small>${fmtC(m)}</small>` : ''}${mk ? `<span class="mk">${mk}</span>` : ''}</button>`;
   }
@@ -1173,7 +1242,7 @@ function calSection(from, to){
   const lv = CAL_LV.map(([t,p],i) => `<span><i style="background:${+p ? `color-mix(in srgb,#F59E0B ${p}%,var(--surface2))` : 'var(--surface2)'}"></i>${i===0 ? 'moins de 2h' : i===CAL_LV.length-1 ? '8h et +' : `${t/60}h–${CAL_LV[i+1][0]/60}h`}</span>`).join('');
   return `<section class="card"><h2>Calendrier de charge</h2>
     ${(shown.length ? shown : months).slice().reverse().map(([yy,mm]) => calMonth(yy, mm, td)).join('')}
-    <div class="callegend">${lv}<span><i style="box-shadow:inset 0 0 0 1.5px var(--warn)"></i>férié</span><span><i style="background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--ok) 28%,var(--surface2)) 0 3px,var(--surface2) 3px 6px)"></i>congé</span><span><i style="box-shadow:inset 0 0 0 1.5px var(--bad)"></i>non encodé</span><span>○ disponible</span><span>⚠ dysfonctionnement</span></div>
+    <div class="callegend">${lv}<span><i style="box-shadow:inset 0 0 0 1.5px var(--warn)"></i>férié</span><span><i style="background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--ok) 28%,var(--surface2)) 0 3px,var(--surface2) 3px 6px)"></i>congé</span><span><i style="box-shadow:inset 0 0 0 1.5px var(--bad)"></i>non encodé</span><span>○ disponible</span><span>⚠ dysfonctionnement</span><span>◆ activité hors travail</span></div>
     <p class="note">Une case vide sans couleur en semaine : aucune heure. Touche un jour pour l’ouvrir.</p></section>`;
 }
 function viewBilan(){
@@ -1183,7 +1252,8 @@ function viewBilan(){
   const list = allEntries().filter(e => e.date>=from && e.date<=to);
   const pres = presence(list.filter(e => e.date<=end)), charge = sumMin(list);
   const c = dayCounts(from, end);
-  const yearly = bil.kind==='annee';
+  const yearly = bil.kind==='annee', wk = bil.kind!=='semaine';
+  const periodWord = {semaine:'de la semaine', mois:'du mois', trimestre:'du trimestre', annee:'de l’année'}[bil.kind];
   const weeks = elapsedDays/7;
   // Émissions
   // Comparaison : même portion de la période précédente
@@ -1198,7 +1268,7 @@ function viewBilan(){
     const sh = showOf(k), nm = sh ? sh.name : 'Sans émission', col = sh ? sh.color : '#94A3B8';
     const det = Object.entries(v.by).sort((x,y) => y[1]-x[1]).map(([cc,m]) => esc(catOf(cc).name)+' '+fmtC(m)).join(', ');
     return `<tr class="nm" data-act="openShow" data-id="${k ? esc(k) : '_none'}"><td colspan="${yearly?4:3}"><span class="chip" style="--c:${esc(col)}"><span class="dot"></span>${esc(nm)}</span>${delta(curDone[k]||0, prevBy[k]||0)}<span class="go">›</span><span class="det muted">${det} · ${v.days.size} j</span></td></tr>
-      <tr class="vals"><td class="r"><span class="lbl">Total</span><b>${fmtC(v.m)}</b></td><td class="r"><span class="lbl">Par semaine</span>${weeks>=1 ? fmtC(v.m/weeks) : '–'}</td>${yearly ? `<td class="r"><span class="lbl">Par mois</span>${elapsedDays>=28 ? fmtC(v.m/(elapsedDays/30.44)) : '–'}</td>` : ''}<td class="r"><span class="lbl">Part</span>${charge ? Math.round(v.m/charge*100) : 0} %</td></tr>`;
+      <tr class="vals"><td class="r"><span class="lbl">Total</span><b>${fmtC(v.m)}</b></td>${yearly ? `<td class="r"><span class="lbl">Moy./mois</span>${elapsedDays>=28 ? fmtC(v.m/(elapsedDays/30.44)) : '–'}</td>` : ''}<td class="r">${wk ? `<span class="lbl">Moy./sem.</span>${weeks>=1 ? fmtC(v.m/weeks) : '–'}` : `<span class="lbl">Jours</span>${v.days.size}`}</td><td class="r"><span class="lbl">Part</span>${charge ? Math.round(v.m/charge*100) : 0} %</td></tr>`;
   }).join('');
   const abs = ABS_TYPES.filter(t => c.absBy[t.id]);
   const dys = allDysf().filter(x => x.date>=from && x.date<=to);
@@ -1232,10 +1302,11 @@ function viewBilan(){
 
     <section class="card">
       <h2>Heures par émission</h2>
+      ${showRows ? `<p class="cardnote"><b>Total</b> : toutes les heures ${periodWord}${to > td ? ' (jusqu’à aujourd’hui)' : ''}.${yearly ? ' <b>Moy./mois</b> : ce total divisé par les mois écoulés.' : ''} ${wk ? `<b>Moy./sem.</b> : ce total divisé par ${weeks>=1 ? dnum(weeks)+' semaines écoulées' : 'le nombre de semaines écoulées (moins d’une ici)'}.` : '<b>Jours</b> : jours où tu y as travaillé.'} <b>Part</b> : sa part dans le temps total des tâches.</p>` : ''}
       ${showRows ? `<div class="tblwrap"><table class="tbl em"><tbody>${showRows}
         <tr class="nm tot"><td colspan="${yearly?4:3}">Total, toutes émissions${delta(sumMin(list.filter(e => e.date<=end)), prevTotal)}</td></tr>
-        <tr class="vals tot"><td class="r"><span class="lbl">Total</span>${fmtC(charge)}</td><td class="r"><span class="lbl">Par semaine</span>${weeks>=1 ? fmtC(charge/weeks) : '–'}</td>${yearly ? `<td class="r"><span class="lbl">Par mois</span>${elapsedDays>=28 ? fmtC(charge/(elapsedDays/30.44)) : '–'}</td>` : ''}<td class="r"><span class="lbl">Part</span>100 %</td></tr></tbody></table></div>
-      <p class="note">Moyennes calculées sur la partie écoulée de la période${weeks<1 ? ', trop courte ici pour une moyenne par semaine' : ''}. Les tâches simultanées comptent chacune pour leur émission. ▲▼ : écart avec la même portion de la période précédente. Touche une émission pour voir sa fiche.</p>` : '<p class="muted small">Aucune tâche sur cette période.</p>'}
+        <tr class="vals tot"><td class="r"><span class="lbl">Total</span>${fmtC(charge)}</td>${yearly ? `<td class="r"><span class="lbl">Moy./mois</span>${elapsedDays>=28 ? fmtC(charge/(elapsedDays/30.44)) : '–'}</td>` : ''}<td class="r">${wk ? `<span class="lbl">Moy./sem.</span>${weeks>=1 ? fmtC(charge/weeks) : '–'}` : `<span class="lbl">Jours</span>${new Set(list.map(e => e.date)).size}`}</td><td class="r"><span class="lbl">Part</span>100 %</td></tr></tbody></table></div>
+      <p class="note">Les tâches simultanées comptent chacune pour leur émission. ▲▼ : écart avec la même portion de la période précédente. Touche une émission pour voir sa fiche.</p>` : '<p class="muted small">Aucune tâche sur cette période.</p>'}
     </section>
 
     ${dysSection}
@@ -1264,6 +1335,7 @@ function viewBilan(){
         ${abs.map(t => `<tr><td><span class="chip" style="--c:${t.color}"><span class="dot"></span>${t.label}</span></td><td class="r">${dnum(c.absBy[t.id])}</td></tr>`).join('')}
         <tr class="tot"><td>Total</td><td class="r">${dnum(abs.reduce((x,t) => x + c.absBy[t.id], 0))}</td></tr>
       </tbody></table></div>` : '<p class="small muted">Aucun congé ni absence encodé sur cette période.</p>'}
+      ${(() => { const ev = allEv().filter(v => v.date>=from && v.date<=end); return ev.length ? `<p class="small" style="margin:12px 0 0">◆ ${ev.length} activité${ev.length>1?'s':''} hors travail (${fmt(ev.reduce((t,v) => t+evDur(v), 0))}, non comptée${ev.length>1?'s':''} dans les heures) : ${ev.map(v => esc(v.title)).join(', ')}.</p>` : ''; })()}
       <p class="note">Jours comptés jusqu’à aujourd’hui. Un férié qui tombe un week-end n’est pas compté. Un jour est « travaillé » dès qu’une tâche y est encodée.</p>
     </section>
   </div>`;
@@ -1372,7 +1444,7 @@ function backupBanner(){
   return `<section class="card backup"><p><b>${n==null ? 'Aucune sauvegarde encore faite.' : `Dernière sauvegarde : ${esc(last)}, il y a ${n} jour${n>1?'s':''}.`}</b> ${where}</p><button class="btn primary" data-act="backup">Sauvegarder maintenant</button></section>`;
 }
 async function doBackup(){
-  const ok = await saveFile('sauvegarde-journal-'+todayISO()+'.json', JSON.stringify({version:1, exportedAt:new Date().toISOString(), settings:S.settings, entries:allEntries(), absences:allAbs(), incidents:allInc()}, null, 1), 'application/json');
+  const ok = await saveFile('sauvegarde-journal-'+todayISO()+'.json', JSON.stringify({version:1, exportedAt:new Date().toISOString(), settings:S.settings, entries:allEntries(), absences:allAbs(), incidents:allInc(), events:allEv()}, null, 1), 'application/json');
   if(ok){ S.settings.lastBackup = new Date().toISOString(); putSettings(); }
 }
 
@@ -1402,12 +1474,12 @@ function viewReglages(){
     </section>
     <section class="card">
       <h2>Métiers et couleurs</h2>
-      ${st.cats.map(c => itemRow('cats', c)).join('')}
+      ${catsSorted().map(c => itemRow('cats', c)).join('')}
       <button class="btn" data-act="addCat">+ Ajouter un métier</button>
     </section>
     <section class="card">
       <h2>Émissions et couleurs</h2>
-      ${(st.shows||[]).map(c => itemRow('shows', c)).join('')}
+      ${showsSorted().map(c => itemRow('shows', c)).join('')}
       <button class="btn" data-act="addShow">+ Ajouter une émission</button>
     </section>
     <section class="card">
@@ -1499,8 +1571,8 @@ function drawDysf(){
 }
 function drawFormChips(){
   drawDysf();
-  $('#f-cats').innerHTML = S.settings.cats.map(c => `<button type="button" class="pick" style="--c:${esc(c.color)}" data-act="fCat" data-id="${esc(c.id)}" aria-pressed="${editing.cat===c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('');
-  $('#f-shows').innerHTML = [{id:'', name:'Aucune', color:'var(--muted)'}, ...(S.settings.shows||[])].map(c => `<button type="button" class="pick" style="--c:${esc(c.color)}" data-act="fShow" data-id="${esc(c.id)}" aria-pressed="${(editing.show||'')===c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('');
+  $('#f-cats').innerHTML = catsSorted().map(c => `<button type="button" class="pick" style="--c:${esc(c.color)}" data-act="fCat" data-id="${esc(c.id)}" aria-pressed="${editing.cat===c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('');
+  $('#f-shows').innerHTML = [{id:'', name:'Aucune', color:'var(--muted)'}, ...showsSorted()].map(c => `<button type="button" class="pick" style="--c:${esc(c.color)}" data-act="fShow" data-id="${esc(c.id)}" aria-pressed="${(editing.show||'')===c.id}"><span class="dot"></span>${esc(c.name)}</button>`).join('');
   $('#f-source').innerHTML = SOURCES.map(x => `<button type="button" class="pick" style="--c:${x.id==='direct'?'var(--warn)':'var(--accent)'}" data-act="fSource" data-id="${x.id}" aria-pressed="${editing.source===x.id}">${x.label}</button>`).join('');
   $('#f-by-wrap').style.display = editing.source==='direct' ? '' : 'none';
   $('#f-status').innerHTML = STATUSES.map(s => `<button type="button" class="pick ${s.cls}" data-act="fStatus" data-id="${s.id}" aria-pressed="${editing.status===s.id}"><span class="dot" style="background:var(--c)"></span>${s.label}</button>`).join('');
@@ -1819,11 +1891,46 @@ function openInc(i){
 }
 function drawInc(){ $('#in-types').innerHTML = DYSF_TYPES.map(t => `<button type="button" class="pick" style="--c:var(--bad)" data-act="incType" data-id="${t.id}" aria-pressed="${incEd.type===t.id}">${t.label}</button>`).join(''); }
 function closeInc(){ const m = $('#incdlg'); m.classList.remove('open'); m.setAttribute('aria-hidden','true'); incEd = null; }
+function evCard(v, hl){
+  hl = hl || (x => esc(x));
+  return `<article class="entry ev" data-act="evEdit" data-id="${esc(v.id)}" role="button" tabindex="0" aria-label="Modifier : ${esc(v.title)}">
+    <div class="e-time num"><b>${esc(v.start||'')}</b><span>${esc(v.end||'')}</span></div>
+    <div><div class="e-task">◆ ${hl(v.title||'Activité')}</div>
+      <div class="e-meta"><span class="chip ev"><span class="dot"></span>Hors travail · non compté</span></div>
+      ${v.remark ? `<p class="remark">${hl(v.remark)}</p>` : ''}</div>
+    <div class="e-dur num">${evDur(v) ? fmtC(evDur(v)) : ''}</div>
+  </article>`;
+}
+let evEd = null;
+function openEv(v){
+  evEd = v ? clone(v) : {id:null, date:curDate, start:'12:00', end:'14:00', title:'', remark:''};
+  $('#ev-title').textContent = v ? 'Modifier l’activité' : 'Activité hors travail';
+  $('#ev-date').value = evEd.date; $('#ev-start').value = evEd.start||''; $('#ev-end').value = evEd.end||'';
+  $('#ev-name').value = evEd.title||''; $('#ev-remark').value = evEd.remark||''; $('#ev-err').textContent = '';
+  $('#ev-extra').style.display = v ? '' : 'none';
+  const m = $('#evdlg'); m.classList.add('open'); m.setAttribute('aria-hidden','false');
+  if(!v) $('#ev-name').focus();
+}
+function closeEv(){ const m = $('#evdlg'); m.classList.remove('open'); m.setAttribute('aria-hidden','true'); evEd = null; }
 function closeAbs(){ const m = $('#absdlg'); m.classList.remove('open'); m.setAttribute('aria-hidden','true'); absEd = null; }
 
 const ACT = {
   absNew: () => openAbs(null),
   incNew: () => openInc(null),
+  evNew: () => openEv(null),
+  evEdit: b => { const v = S.events.get(b.dataset.id); if(v) openEv(v); },
+  evClose: () => closeEv(),
+  evSave: () => {
+    if(!evEd) return;
+    const title = $('#ev-name').value.trim(), date = $('#ev-date').value, start = $('#ev-start').value, end = $('#ev-end').value;
+    if(!title){ $('#ev-err').textContent = 'Indique de quelle activité il s’agit.'; $('#ev-name').focus(); return; }
+    if(!date){ $('#ev-err').textContent = 'Indique la date.'; return; }
+    if(start && end && start===end){ $('#ev-err').textContent = 'Le début et la fin sont identiques.'; return; }
+    const isNew = !evEd.id;
+    const v = {id: evEd.id || 'v'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), kind:'event', date, start, end, title, remark:$('#ev-remark').value.trim(), createdAt: evEd.createdAt || new Date().toISOString()};
+    closeEv(); putEv(v); if(date!==curDate && view==='jour'){ curDate = date; render(); } toast(isNew ? 'Activité enregistrée (non comptée)' : 'Modifié');
+  },
+  evDelete: () => { if(!evEd || !evEd.id) return; const id = evEd.id, old = S.events.get(id); closeEv(); removeEv(id); toastUndo('Activité supprimée', () => { if(old) putEv(clone(old)); }); },
   incEdit: b => { const i = S.incidents.get(b.dataset.id); if(i) openInc(i); },
   incClose: () => closeInc(),
   incType: b => { incEd.type = incEd.type===b.dataset.id ? '' : b.dataset.id; drawInc(); },
@@ -1979,6 +2086,7 @@ document.addEventListener('keydown', e => {
   if(e.key==='Escape' && $('#absdlg').classList.contains('open')){ closeAbs(); return; }
   if(e.key==='Escape' && $('#sumdlg').classList.contains('open')){ closeSummary(); return; }
   if(e.key==='Escape' && $('#incdlg').classList.contains('open')){ closeInc(); return; }
+  if(e.key==='Escape' && $('#evdlg').classList.contains('open')){ closeEv(); return; }
   if(e.key==='Escape' && $('#itemdlg').classList.contains('open')){ closeItem(); return; }
   if(e.key==='Enter' && e.target.id==='it-name'){ e.preventDefault(); ACT.itemSave(); return; }
   if(e.key==='Escape' && $('#sheet').classList.contains('open')){ closeForm(); return; }
@@ -2029,6 +2137,8 @@ $('#importfile').addEventListener('change', async e => {
       await putSettings();
     }
     for(const x of ok){ await putEntry({id: String(x.id || uid()), date:x.date, start:x.start, end:x.end, pause:+x.pause||0, cat:String(x.cat||''), show:String(x.show||''), project:String(x.project||''), source:String(x.source||''), requestedBy:String(x.requestedBy||''), askedAt:String(x.askedAt||''), task:String(x.task||''), abroad:!!x.abroad, exceptional:!!x.exceptional, status:STATUSES.some(s => s.id===x.status) ? x.status : 'fait', remark:String(x.remark||''), dysf:!!x.dysf, dysfType:String(x.dysfType||''), createdAt:x.createdAt||new Date().toISOString(), updatedAt:x.updatedAt||new Date().toISOString()}); }
+    const okE = Array.isArray(o.events) ? o.events.filter(a => a && a.id && /^\d{4}-\d{2}-\d{2}$/.test(a.date||'')) : [];
+    for(const a of okE){ await putEv({id:String(a.id), kind:'event', date:a.date, start:String(a.start||''), end:String(a.end||''), title:String(a.title||'Activité'), remark:String(a.remark||''), createdAt:a.createdAt||new Date().toISOString()}); }
     const okI = Array.isArray(o.incidents) ? o.incidents.filter(a => a && a.id && /^\d{4}-\d{2}-\d{2}$/.test(a.date||'')) : [];
     for(const a of okI){ await putInc({id:String(a.id), kind:'incident', date:a.date, time:String(a.time||''), type:DYSF_TYPES.some(t => t.id===a.type) ? a.type : 'autre', text:String(a.text||''), createdAt:a.createdAt||new Date().toISOString()}); }
     const okA = Array.isArray(o.absences) ? o.absences.filter(a => a && a.id && /^\d{4}-\d{2}-\d{2}$/.test(a.date||'')) : [];
